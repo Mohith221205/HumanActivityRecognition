@@ -1,0 +1,409 @@
+import argparse
+import os
+import pickle
+import threading
+import urllib.request
+import math
+
+try:
+    import yaml
+except ImportError:
+    yaml = None
+
+import cv2
+import numpy as np
+
+TASK_MODEL_DIR = "models"
+TASK_MODEL_NAME = "pose_landmarker_lite.task"
+TASK_MODEL_URL = "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task"
+
+USE_OLD_MEDIAPIPE = False
+USE_TASK_MEDIAPIPE = False
+mp = None
+
+try:
+    import mediapipe as mp
+    if hasattr(mp, "solutions") and hasattr(mp.solutions, "pose"):
+        USE_OLD_MEDIAPIPE = True
+    else:
+        try:
+            from mediapipe.tasks.python.vision import RunningMode
+            from mediapipe.tasks.python.vision.core.image import Image, ImageFormat
+            from mediapipe.tasks.python.core.base_options import BaseOptions
+            from mediapipe.tasks.python.vision.pose_landmarker import (
+                PoseLandmarker,
+                PoseLandmarkerOptions,
+                PoseLandmarksConnections,
+            )
+            from mediapipe.tasks.python.vision import drawing_utils
+            USE_TASK_MEDIAPIPE = True
+        except Exception as e:
+            raise ImportError(f"mediapipe tasks API not available. Original error: {e}")
+except Exception as e:
+    raise ImportError(f"mediapipe is not installed or failed to import. Original error: {e}")
+
+
+# MediaPipe Pose Landmarker indices for the 15 keypoints we need
+KEYPOINT_INDICES = {
+    'nose': 0,
+    'left_eye': 2,
+    'right_eye': 5,
+    'left_shoulder': 11,
+    'right_shoulder': 12,
+    'left_elbow': 13,
+    'right_elbow': 14,
+    'left_wrist': 15,
+    'right_wrist': 16,
+    'left_hip': 23,
+    'right_hip': 24,
+    'left_knee': 25,
+    'right_knee': 26,
+    'left_ankle': 27,
+    'right_ankle': 28,
+}
+
+KEYPOINT_NAMES = list(KEYPOINT_INDICES.keys())
+
+
+def ensure_pose_model(model_path):
+    os.makedirs(os.path.dirname(model_path), exist_ok=True)
+    if not os.path.exists(model_path):
+        print(f"Downloading task model to {model_path}...")
+        urllib.request.urlretrieve(TASK_MODEL_URL, model_path)
+        print("Download completed.")
+
+
+def load_config(config_path):
+    config = {
+        "model": "activity_model.pkl",
+        "camera": 0,
+        "min_detection_confidence": 0.5,
+        "min_tracking_confidence": 0.5,
+        "thresholds": {
+            "activity_confidence": 0.5,
+        },
+    }
+
+    if not config_path:
+        return config
+
+    if not os.path.exists(config_path):
+        raise FileNotFoundError(f"Config file not found: {config_path}")
+
+    if yaml is None:
+        raise ImportError("PyYAML is required to read config.yaml. Install with pip install pyyaml")
+
+    with open(config_path, "r", encoding="utf-8") as f:
+        data = yaml.safe_load(f)
+
+    if not data or not isinstance(data, dict):
+        return config
+
+    config.update(data)
+    return config
+
+
+def create_pose_detector():
+    if USE_OLD_MEDIAPIPE:
+        mp_pose = mp.solutions.pose
+        return mp_pose.Pose(static_image_mode=False, min_detection_confidence=0.5, min_tracking_confidence=0.5)
+
+    if USE_TASK_MEDIAPIPE:
+        model_path = os.path.join(TASK_MODEL_DIR, TASK_MODEL_NAME)
+        ensure_pose_model(model_path)
+        base_options = BaseOptions(model_asset_path=model_path)
+        options = PoseLandmarkerOptions(base_options=base_options, running_mode=RunningMode.IMAGE)
+        return PoseLandmarker.create_from_options(options)
+
+    raise RuntimeError("No supported Mediapipe API is available.")
+
+
+def calculate_distance(p1, p2):
+    """Calculate Euclidean distance between two points (x, y)"""
+    return math.sqrt((p1[0] - p2[0])**2 + (p1[1] - p2[1])**2)
+
+
+class KeypointSmoother:
+    """
+    Smooth keypoint jitter using exponential moving average (EMA) filter.
+    Reduces vibrations and noise in pose detection.
+    """
+    def __init__(self, smoothing_factor=0.7, confidence_threshold=0.1):
+        self.smoothing_factor = smoothing_factor  # 0.7 = 70% new frame, 30% history
+        self.confidence_threshold = confidence_threshold  # Very lenient threshold
+        self.smoothed_keypoints = None
+    
+    def smooth(self, landmarks, indices):
+        """
+        Apply EMA smoothing to keypoints.
+        Returns smoothed landmark list with proper attributes.
+        """
+        if landmarks is None:
+            return None
+        
+        # On first frame, initialize and return original landmarks
+        if self.smoothed_keypoints is None:
+            self.smoothed_keypoints = {}
+            for i, lm in enumerate(landmarks):
+                self.smoothed_keypoints[i] = lm
+            return landmarks
+        
+        # Apply EMA smoothing to all landmarks
+        smoothed = []
+        for i, current_lm in enumerate(landmarks):
+            if current_lm is None:
+                smoothed.append(current_lm)
+                continue
+            
+            # Get previous landmark if it exists
+            prev_lm = self.smoothed_keypoints.get(i, current_lm)
+            
+            # Extract x, y (and z if available)
+            current_x = current_lm.x
+            current_y = current_lm.y
+            prev_x = prev_lm.x
+            prev_y = prev_lm.y
+            
+            # EMA: new_value = alpha * current + (1 - alpha) * previous
+            smoothed_x = (self.smoothing_factor * current_x + 
+                         (1 - self.smoothing_factor) * prev_x)
+            smoothed_y = (self.smoothing_factor * current_y + 
+                         (1 - self.smoothing_factor) * prev_y)
+            
+            # Create smoothed landmark with ALL original attributes
+            class SmoothedLandmark:
+                pass
+            
+            smooth_lm = SmoothedLandmark()
+            smooth_lm.x = smoothed_x
+            smooth_lm.y = smoothed_y
+            
+            # Preserve ALL original attributes
+            if hasattr(current_lm, 'z'):
+                smooth_lm.z = current_lm.z
+            if hasattr(current_lm, 'visibility'):
+                smooth_lm.visibility = current_lm.visibility
+            if hasattr(current_lm, 'presence'):
+                smooth_lm.presence = current_lm.presence
+            
+            smoothed.append(smooth_lm)
+            self.smoothed_keypoints[i] = smooth_lm
+        
+        return smoothed
+    
+    def reset(self):
+        """Reset smoother state (useful when switching activities)."""
+        self.smoothed_keypoints = None
+
+
+def extract_keypoint_features(landmarks):
+    """
+    Extract enhanced features to better distinguish activities, especially standing vs walking.
+    
+    Features:
+    - x, y for each of 15 keypoints (30 features)
+    - Relative heights between connected joints (6 features)
+    - Distances between connected joints (8 features)
+    - Body posture features (3 features): hip height, shoulder-hip distance, hip-ankle distance
+    - Knee bend angles (2 features): left and right knee bend
+    - Leg spread (1 feature): distance between ankles
+    - Body symmetry (2 features): left-right asymmetry in legs and arms
+    - Hip position (1 feature): hip y-coordinate relative to body
+    Total: 54 features (improved from 46)
+    """
+    try:
+        if not landmarks or len(landmarks) < 29:
+            return None
+        
+        keypoints = {}
+        for name, idx in KEYPOINT_INDICES.items():
+            if idx < len(landmarks):
+                lm = landmarks[idx]
+                if lm is None:
+                    continue
+                keypoints[name] = (lm.x, lm.y)
+        
+        if len(keypoints) < 15:
+            return None
+        
+        features = []
+        
+        # 1. Add x, y coordinates for each keypoint (30 features)
+        for name in KEYPOINT_NAMES:
+            x, y = keypoints[name]
+            features.append(x)
+            features.append(y)
+        
+        # 2. Add relative height features (vertical distances, y-axis) (6 features)
+        features.append(abs(keypoints['left_hip'][1] - keypoints['left_knee'][1]))
+        features.append(abs(keypoints['right_hip'][1] - keypoints['right_knee'][1]))
+        features.append(abs(keypoints['left_knee'][1] - keypoints['left_ankle'][1]))
+        features.append(abs(keypoints['right_knee'][1] - keypoints['right_ankle'][1]))
+        features.append(abs(keypoints['left_shoulder'][1] - keypoints['left_hip'][1]))
+        features.append(abs(keypoints['right_shoulder'][1] - keypoints['right_hip'][1]))
+        
+        # 3. Add distance features between connected joints (8 features)
+        features.append(calculate_distance(keypoints['left_shoulder'], keypoints['left_elbow']))
+        features.append(calculate_distance(keypoints['right_shoulder'], keypoints['right_elbow']))
+        features.append(calculate_distance(keypoints['left_elbow'], keypoints['left_wrist']))
+        features.append(calculate_distance(keypoints['right_elbow'], keypoints['right_wrist']))
+        features.append(calculate_distance(keypoints['left_hip'], keypoints['left_knee']))
+        features.append(calculate_distance(keypoints['right_hip'], keypoints['right_knee']))
+        features.append(calculate_distance(keypoints['left_knee'], keypoints['left_ankle']))
+        features.append(calculate_distance(keypoints['right_knee'], keypoints['right_ankle']))
+        
+        # 4. Add width features (2 features)
+        features.append(calculate_distance(keypoints['left_eye'], keypoints['right_eye']))
+        features.append(calculate_distance(keypoints['left_shoulder'], keypoints['right_shoulder']))
+        
+        # 5. Body posture features (3 features)
+        hip_y = (keypoints['left_hip'][1] + keypoints['right_hip'][1]) / 2
+        shoulder_y = (keypoints['left_shoulder'][1] + keypoints['right_shoulder'][1]) / 2
+        ankle_y = (keypoints['left_ankle'][1] + keypoints['right_ankle'][1]) / 2
+        
+        features.append(abs(shoulder_y - hip_y))
+        features.append(abs(hip_y - ankle_y))
+        features.append(hip_y)
+        
+        # 6. Knee bend angles (2 features)
+        left_knee_bend = calculate_distance(keypoints['left_knee'], keypoints['left_hip']) + calculate_distance(keypoints['left_knee'], keypoints['left_ankle'])
+        right_knee_bend = calculate_distance(keypoints['right_knee'], keypoints['right_hip']) + calculate_distance(keypoints['right_knee'], keypoints['right_ankle'])
+        hip_ankle_dist_left = calculate_distance(keypoints['left_hip'], keypoints['left_ankle'])
+        hip_ankle_dist_right = calculate_distance(keypoints['right_hip'], keypoints['right_ankle'])
+        
+        features.append(left_knee_bend / (hip_ankle_dist_left + 0.001))
+        features.append(right_knee_bend / (hip_ankle_dist_right + 0.001))
+        
+        # 7. Leg spread (1 feature)
+        leg_spread = calculate_distance(keypoints['left_ankle'], keypoints['right_ankle'])
+        features.append(leg_spread)
+        
+        # 8. Body symmetry (2 features)
+        left_arm_dist = calculate_distance(keypoints['left_shoulder'], keypoints['left_wrist'])
+        right_arm_dist = calculate_distance(keypoints['right_shoulder'], keypoints['right_wrist'])
+        arm_asymmetry = abs(left_arm_dist - right_arm_dist) / (left_arm_dist + right_arm_dist + 0.001)
+        features.append(arm_asymmetry)
+        
+        left_leg_dist = calculate_distance(keypoints['left_hip'], keypoints['left_ankle'])
+        right_leg_dist = calculate_distance(keypoints['right_hip'], keypoints['right_ankle'])
+        leg_asymmetry = abs(left_leg_dist - right_leg_dist) / (left_leg_dist + right_leg_dist + 0.001)
+        features.append(leg_asymmetry)
+        
+        return features
+    
+    except Exception as e:
+        return None
+                pred_index = model.predict(X)[0]
+                predicted_label = encoder.inverse_transform([pred_index])[0]
+                
+                # Get confidence from probability
+                proba = model.predict_proba(X)[0]
+                confidence = max(proba)
+            elif features is not None:
+                predicted_label = f"Invalid landmarks ({len(features)} features)"
+
+            cv2.putText(frame, f"Activity: {predicted_label} ({confidence:.2f})", (10, 40), 
+                       cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 255, 0), 2)
+            cv2.putText(frame, "Smoothing: ON (noise filtered)", (10, 70), 
+                       cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 200, 200), 1)
+            cv2.imshow("Activity Recognition (15 Keypoints)", frame)
+
+            if cv2.waitKey(1) & 0xFF == 27:
+                break
+
+    finally:
+        cap.release()
+        cv2.destroyAllWindows()
+        if hasattr(pose_detector, "close"):
+            pose_detector.close()
+
+        if status_callback is not None:
+            status_callback("Stopped")
+
+
+def run_gui():
+    try:
+        import tkinter as tk
+        from tkinter import messagebox
+    except ImportError:
+        raise ImportError("tkinter is required for GUI mode. Install it or use CLI mode")
+
+    def start_inference():
+        model_path = model_entry.get().strip() or "activity_model.pkl"
+        camera_index = int(camera_entry.get())
+
+        if not os.path.exists(model_path):
+            messagebox.showerror("Model not found", f"Model file not found: {model_path}")
+            return
+
+        stop_event.clear()
+        inference_btn.config(state="disabled")
+        status_label.config(text="Inference running...")
+
+        def worker():
+            try:
+                run_live_inference(model_path, camera_index, stop_event, 
+                                  lambda msg: status_label.config(text=msg))
+            except Exception as e:
+                status_label.config(text=f"Error: {e}")
+                messagebox.showerror("Inference Error", str(e))
+            finally:
+                inference_btn.config(state="normal")
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def stop_inference():
+        stop_event.set()
+
+    import tkinter as tk
+    from tkinter import messagebox
+
+    root = tk.Tk()
+    root.title("Activity Recognition - Live Inference")
+    root.geometry("450x250")
+
+    tk.Label(root, text="Model Path:", font=("Arial", 12, "bold")).grid(row=0, column=0, sticky="e", padx=10, pady=10)
+    model_entry = tk.Entry(root, width=30, font=("Arial", 11))
+    model_entry.insert(0, "activity_model.pkl")
+    model_entry.grid(row=0, column=1, padx=10, pady=10)
+
+    tk.Label(root, text="Camera Index:", font=("Arial", 12, "bold")).grid(row=1, column=0, sticky="e", padx=10, pady=10)
+    camera_entry = tk.Entry(root, width=10, font=("Arial", 11))
+    camera_entry.insert(0, "0")
+    camera_entry.grid(row=1, column=1, sticky="w", padx=10, pady=10)
+
+    stop_event = threading.Event()
+
+    inference_btn = tk.Button(root, text="START INFERENCE", command=start_inference, bg="green", fg="white", font=("Arial", 12, "bold"), width=25)
+    inference_btn.grid(row=2, column=0, columnspan=2, padx=10, pady=15)
+
+    stop_btn = tk.Button(root, text="STOP", command=stop_inference, bg="red", fg="white", font=("Arial", 12, "bold"), width=25)
+    stop_btn.grid(row=3, column=0, columnspan=2, padx=10, pady=10)
+
+    status_label = tk.Label(root, text="Ready", font=("Arial", 11), fg="blue")
+    status_label.grid(row=4, column=0, columnspan=2, padx=10, pady=10)
+
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Perform activity recognition on live camera feed")
+    parser.add_argument("--model", default="activity_model.pkl", help="Path to trained model pickle file")
+    parser.add_argument("--camera", type=int, default=0, help="Camera device index")
+    parser.add_argument("--config", help="Path to config.yaml file")
+    parser.add_argument("--gui", action="store_true", help="Launch GUI mode")
+
+    args = parser.parse_args()
+
+    if args.config:
+        config = load_config(args.config)
+        model_path = config.get("model", args.model)
+        camera_index = config.get("camera", args.camera)
+    else:
+        model_path = args.model
+        camera_index = args.camera
+
+    if args.gui:
+        run_gui()
+    else:
+        run_live_inference(model_path, camera_index)

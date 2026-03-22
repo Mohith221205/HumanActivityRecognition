@@ -1,0 +1,566 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Activity Recognition - Data Collection</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+        
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 20px;
+            align-items: start;
+        }
+        
+        @media (max-width: 768px) {
+            .container {
+                grid-template-columns: 1fr;
+            }
+        }
+        
+        .panel {
+            background: white;
+            border-radius: 15px;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.2);
+            padding: 30px;
+        }
+        
+        h1 {
+            color: #667eea;
+            margin-bottom: 10px;
+            font-size: 28px;
+        }
+        
+        h2 {
+            color: #764ba2;
+            margin: 20px 0 15px 0;
+            font-size: 20px;
+            border-bottom: 2px solid #667eea;
+            padding-bottom: 10px;
+        }
+        
+        .camera-section {
+            position: relative;
+        }
+        
+        #video-stream {
+            width: 100%;
+            height: auto;
+            border-radius: 10px;
+            border: 3px solid #667eea;
+            background: #000;
+        }
+        
+        .status-indicator {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            width: 20px;
+            height: 20px;
+            border-radius: 50%;
+            background: #ddd;
+            animation: none;
+        }
+        
+        .status-indicator.recording {
+            background: #ff4444;
+            animation: pulse 1s infinite;
+        }
+        
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.6; }
+        }
+        
+        .form-group {
+            margin: 20px 0;
+        }
+        
+        label {
+            display: block;
+            color: #333;
+            font-weight: 600;
+            margin-bottom: 8px;
+            font-size: 14px;
+        }
+        
+        input[type="text"],
+        input[type="number"],
+        select {
+            width: 100%;
+            padding: 12px;
+            border: 2px solid #ddd;
+            border-radius: 8px;
+            font-size: 14px;
+            transition: all 0.3s ease;
+        }
+        
+        input[type="text"]:focus,
+        input[type="number"]:focus,
+        select:focus {
+            outline: none;
+            border-color: #667eea;
+            box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
+        }
+        
+        button {
+            width: 100%;
+            padding: 12px;
+            border: none;
+            border-radius: 8px;
+            font-size: 16px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            margin-top: 10px;
+        }
+        
+        .btn-primary {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+        }
+        
+        .btn-primary:hover:not(:disabled) {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 20px rgba(102, 126, 234, 0.4);
+        }
+        
+        .btn-primary:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+        
+        .btn-danger {
+            background: #ff4444;
+            color: white;
+        }
+        
+        .btn-danger:hover:not(:disabled) {
+            background: #dd0000;
+        }
+        
+        .btn-success {
+            background: #44aa44;
+            color: white;
+        }
+        
+        .btn-success:hover {
+            background: #33aa33;
+        }
+        
+        .progress-section {
+            margin: 20px 0;
+            padding: 15px;
+            background: #f5f5f5;
+            border-radius: 8px;
+        }
+        
+        .progress-bar {
+            width: 100%;
+            height: 30px;
+            background: #ddd;
+            border-radius: 15px;
+            overflow: hidden;
+            margin-top: 10px;
+        }
+        
+        .progress-fill {
+            height: 100%;
+            background: linear-gradient(90deg, #667eea, #764ba2);
+            width: 0%;
+            transition: width 0.3s ease;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            font-size: 12px;
+            font-weight: bold;
+        }
+        
+        .stats {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 15px;
+            margin: 20px 0;
+        }
+        
+        .stat-box {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 15px;
+            border-radius: 8px;
+            text-align: center;
+        }
+        
+        .stat-value {
+            font-size: 24px;
+            font-weight: bold;
+            margin: 10px 0;
+        }
+        
+        .stat-label {
+            font-size: 12px;
+            opacity: 0.9;
+        }
+        
+        .info-box {
+            background: #e3f2fd;
+            border-left: 4px solid #2196f3;
+            padding: 12px;
+            border-radius: 4px;
+            margin: 15px 0;
+            font-size: 13px;
+            color: #1565c0;
+        }
+        
+        .warning-box {
+            background: #fff3cd;
+            border-left: 4px solid #ffc107;
+            padding: 12px;
+            border-radius: 4px;
+            margin: 15px 0;
+            font-size: 13px;
+            color: #856404;
+        }
+        
+        .success-box {
+            background: #d4edda;
+            border-left: 4px solid #28a745;
+            padding: 12px;
+            border-radius: 4px;
+            margin: 15px 0;
+            font-size: 13px;
+            color: #155724;
+        }
+        
+        .activity-list {
+            margin: 20px 0;
+            padding: 15px;
+            background: #f5f5f5;
+            border-radius: 8px;
+            max-height: 200px;
+            overflow-y: auto;
+        }
+        
+        .activity-item {
+            display: flex;
+            justify-content: space-between;
+            padding: 10px;
+            margin: 5px 0;
+            background: white;
+            border-radius: 6px;
+            border-left: 4px solid #667eea;
+        }
+        
+        .activity-name {
+            font-weight: 600;
+            color: #333;
+        }
+        
+        .activity-count {
+            color: #667eea;
+            font-weight: 600;
+        }
+        
+        h3 {
+            color: #333;
+            margin: 15px 0 10px 0;
+            font-size: 16px;
+        }
+        
+        .button-group {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+            margin-top: 15px;
+        }
+        
+        .button-group.full {
+            grid-template-columns: 1fr;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <!-- Left Panel - Camera -->
+        <div class="panel">
+            <h1>📹 Live Camera Feed</h1>
+            <div class="camera-section">
+                <img id="video-stream" src="/video_feed" alt="Camera stream">
+                <div class="status-indicator" id="status-indicator"></div>
+            </div>
+            
+            <div class="info-box">
+                ✓ Make sure your full body is visible in the camera frame
+            </div>
+            
+            <div class="stats">
+                <div class="stat-box">
+                    <div class="stat-label">Frames Captured</div>
+                    <div class="stat-value" id="frames-count">0</div>
+                </div>
+                <div class="stat-box">
+                    <div class="stat-label">Target Frames</div>
+                    <div class="stat-value" id="target-count">0</div>
+                </div>
+            </div>
+            
+            <div id="progress-display" class="progress-section" style="display: none;">
+                <div style="font-size: 12px; color: #666;">Recording Progress</div>
+                <div class="progress-bar">
+                    <div class="progress-fill" id="progress-bar"></div>
+                </div>
+            </div>
+        </div>
+        
+        <!-- Right Panel - Controls -->
+        <div class="panel">
+            <h1>⚙️ Data Collection</h1>
+            
+            <div class="form-group">
+                <label for="activity-input">Activity Name:</label>
+                <input 
+                    type="text" 
+                    id="activity-input" 
+                    placeholder="e.g., standing, sitting, walking, laying"
+                    value="standing"
+                >
+            </div>
+            
+            <div class="form-group">
+                <label for="frames-input">Frames to Capture:</label>
+                <input 
+                    type="number" 
+                    id="frames-input" 
+                    min="10" 
+                    max="5000" 
+                    value="100"
+                >
+            </div>
+            
+            <div class="button-group">
+                <button class="btn-primary" id="start-btn">▶ Start Recording</button>
+                <button class="btn-danger" id="stop-btn" disabled>⏹ Stop Recording</button>
+            </div>
+            
+            <div class="info-box" style="margin-top: 15px;">
+                💡 Tip: Collect 100-200 frames per activity for good accuracy
+            </div>
+            
+            <!-- Dataset Statistics -->
+            <h2>📊 Dataset Statistics</h2>
+            <div class="stats">
+                <div class="stat-box">
+                    <div class="stat-label">Total Samples</div>
+                    <div class="stat-value" id="total-samples">0</div>
+                </div>
+                <div class="stat-box">
+                    <div class="stat-label">Activities</div>
+                    <div class="stat-value" id="total-activities">0</div>
+                </div>
+            </div>
+            
+            <div class="activity-list" id="activity-list">
+                <div style="color: #999; text-align: center; padding: 20px;">
+                    No data collected yet
+                </div>
+            </div>
+            
+            <!-- Training -->
+            <h2>🤖 Model Training</h2>
+            <button class="btn-success" id="train-btn" style="width: 100%; margin-top: 10px;">
+                🚀 Train Model
+            </button>
+            
+            <div id="training-result" style="display: none; margin-top: 15px;"></div>
+            
+            <!-- Dataset Management -->
+            <h2>🗑️ Dataset Management</h2>
+            <button class="btn-danger" id="clear-btn" style="width: 100%; margin-top: 10px;">
+                Clear Dataset
+            </button>
+            
+            <!-- Status Messages -->
+            <div id="status-message" style="margin-top: 20px;"></div>
+        </div>
+    </div>
+    
+    <script>
+        const startBtn = document.getElementById('start-btn');
+        const stopBtn = document.getElementById('stop-btn');
+        const trainBtn = document.getElementById('train-btn');
+        const clearBtn = document.getElementById('clear-btn');
+        const activityInput = document.getElementById('activity-input');
+        const framesInput = document.getElementById('frames-input');
+        const statusIndicator = document.getElementById('status-indicator');
+        const progressBar = document.getElementById('progress-bar');
+        const progressDisplay = document.getElementById('progress-display');
+        const framesCount = document.getElementById('frames-count');
+        const targetCount = document.getElementById('target-count');
+        const statusMessage = document.getElementById('status-message');
+        
+        let isRecording = false;
+        let statusCheckInterval = null;
+        
+        function showStatus(message, type = 'info') {
+            const box = document.createElement('div');
+            box.className = `${type}-box`;
+            box.textContent = message;
+            statusMessage.innerHTML = '';
+            statusMessage.appendChild(box);
+            
+            if (type === 'success') {
+                setTimeout(() => statusMessage.innerHTML = '', 5000);
+            }
+        }
+        
+        function updateStatus() {
+            fetch('/api/status')
+                .then(r => r.json())
+                .then(data => {
+                    isRecording = data.recording;
+                    framesCount.textContent = data.frames_captured;
+                    targetCount.textContent = data.target_frames;
+                    
+                    if (data.recording) {
+                        statusIndicator.classList.add('recording');
+                        startBtn.disabled = true;
+                        stopBtn.disabled = false;
+                        progressDisplay.style.display = 'block';
+                        
+                        const percent = (data.frames_captured / data.target_frames) * 100;
+                        progressBar.style.width = percent + '%';
+                        progressBar.textContent = `${Math.round(percent)}%`;
+                    } else {
+                        statusIndicator.classList.remove('recording');
+                        startBtn.disabled = false;
+                        stopBtn.disabled = true;
+                        progressDisplay.style.display = 'none';
+                    }
+                });
+        }
+        
+        function updateDatasetStats() {
+            fetch('/api/get-dataset-info')
+                .then(r => r.json())
+                .then(data => {
+                    document.getElementById('total-samples').textContent = data.total_samples;
+                    document.getElementById('total-activities').textContent = 
+                        Object.keys(data.activities).length;
+                    
+                    const list = document.getElementById('activity-list');
+                    if (Object.keys(data.activities).length === 0) {
+                        list.innerHTML = '<div style="color: #999; text-align: center; padding: 20px;">No data collected yet</div>';
+                    } else {
+                        list.innerHTML = Object.entries(data.activities)
+                            .map(([activity, count]) => `
+                                <div class="activity-item">
+                                    <span class="activity-name">${activity}</span>
+                                    <span class="activity-count">${count} frames</span>
+                                </div>
+                            `).join('');
+                    }
+                });
+        }
+        
+        startBtn.addEventListener('click', async () => {
+            const activity = activityInput.value.trim();
+            const frames = parseInt(framesInput.value);
+            
+            if (!activity) {
+                showStatus('❌ Please enter an activity name', 'warning');
+                return;
+            }
+            
+            if (frames < 10) {
+                showStatus('❌ Minimum 10 frames required', 'warning');
+                return;
+            }
+            
+            const response = await fetch('/api/start-recording', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ activity, frames })
+            });
+            
+            const result = await response.json();
+            if (result.success) {
+                showStatus(`✓ ${result.message}`, 'success');
+                statusCheckInterval = setInterval(updateStatus, 500);
+            } else {
+                showStatus(`❌ ${result.error}`, 'warning');
+            }
+        });
+        
+        stopBtn.addEventListener('click', async () => {
+            const response = await fetch('/api/stop-recording', { method: 'POST' });
+            const result = await response.json();
+            
+            clearInterval(statusCheckInterval);
+            updateStatus();
+            updateDatasetStats();
+            
+            showStatus(`✓ ${result.message}`, 'success');
+        });
+        
+        trainBtn.addEventListener('click', async () => {
+            trainBtn.disabled = true;
+            showStatus('🔄 Training model... Please wait...', 'info');
+            
+            const response = await fetch('/api/train-model', { method: 'POST' });
+            const result = await response.json();
+            
+            trainBtn.disabled = false;
+            
+            if (result.success) {
+                const resultDiv = document.getElementById('training-result');
+                resultDiv.innerHTML = `
+                    <div class="success-box">
+                        ✓ ${result.message}<br>
+                        📈 Train Accuracy: ${result.train_accuracy}<br>
+                        📊 Test Accuracy: ${result.test_accuracy}
+                    </div>
+                `;
+                resultDiv.style.display = 'block';
+                showStatus('✓ Model trained successfully!', 'success');
+            } else {
+                showStatus(`❌ Training failed: ${result.error}`, 'warning');
+            }
+        });
+        
+        clearBtn.addEventListener('click', async () => {
+            if (confirm('Are you sure? This will delete all collected data!')) {
+                const response = await fetch('/api/clear-dataset', { method: 'POST' });
+                const result = await response.json();
+                
+                if (result.success) {
+                    updateDatasetStats();
+                    showStatus('✓ Dataset cleared', 'success');
+                } else {
+                    showStatus(`❌ ${result.error}`, 'warning');
+                }
+            }
+        });
+        
+        // Update stats every 2 seconds
+        updateStatus();
+        updateDatasetStats();
+        setInterval(updateDatasetStats, 2000);
+    </script>
+</body>
+</html>
