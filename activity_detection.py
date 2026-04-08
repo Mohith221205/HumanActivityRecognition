@@ -17,6 +17,7 @@ from mediapipe.tasks.python.vision.core.image import Image, ImageFormat
 TASK_MODEL_DIR = "models"
 TASK_MODEL_NAME = "pose_landmarker_lite.task"
 TASK_MODEL_URL = "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task"
+WALKING_TO_STANDING_THRESHOLD = 0.65
 
 def ensure_pose_model():
     """Ensure pose model is downloaded"""
@@ -280,7 +281,16 @@ def run_live_inference(model_path, camera_index=0):
     checkpoint = load_model(model_path)
     model = checkpoint["model"]
     encoder = checkpoint["label_encoder"]
-    print(f"   [OK] Model loaded with classes: {list(encoder.classes_)}")
+    class_labels = list(encoder.classes_)
+    walking_label = next((label for label in class_labels if str(label).strip().lower() == "walking"), None)
+    standing_label = next((label for label in class_labels if str(label).strip().lower() == "standing"), None)
+    standing_idx = class_labels.index(standing_label) if standing_label is not None else None
+
+    print(f"   [OK] Model loaded with classes: {class_labels}")
+    if walking_label is not None and standing_label is not None:
+        print(f"   [OK] Walking override enabled: walking < {WALKING_TO_STANDING_THRESHOLD:.2f} -> {standing_label}")
+    else:
+        print("   [INFO] Walking override disabled (walking/standing class not found in model)")
     
     print("\n2. Setting up pose detector...")
     # Ensure model is downloaded
@@ -360,9 +370,21 @@ def run_live_inference(model_path, camera_index=0):
                 
                 if features and len(features) == 58:
                     X = np.array(features).reshape(1, -1)
-                    pred_idx = model.predict(X)[0]
-                    predicted_label = encoder.inverse_transform([pred_idx])[0]
-                    confidence = max(model.predict_proba(X)[0])
+                    probabilities = model.predict_proba(X)[0]
+                    pred_idx = int(np.argmax(probabilities))
+                    predicted_label = class_labels[pred_idx]
+                    confidence = float(probabilities[pred_idx])
+
+                    # Force low-confidence walking predictions to standing to reduce jitter.
+                    if (
+                        walking_label is not None
+                        and standing_idx is not None
+                        and str(predicted_label).strip().lower() == "walking"
+                        and confidence < WALKING_TO_STANDING_THRESHOLD
+                    ):
+                        predicted_label = standing_label
+                        confidence = float(probabilities[standing_idx])
+
                     text_color = (0, 255, 0)  # Green = detected
                     
                     # Print detection every 30 frames (~1 second at 30fps)
