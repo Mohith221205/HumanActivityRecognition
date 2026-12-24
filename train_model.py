@@ -12,6 +12,8 @@ from sklearn.metrics import accuracy_score, classification_report, confusion_mat
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import LabelEncoder
 
+from motion_features import add_motion_features, recording_ids
+
 
 def load_dataset(input_file):
     if not os.path.exists(input_file):
@@ -30,10 +32,8 @@ def load_dataset(input_file):
     
     # Handle both old (54) and new (58) feature formats
     if X.shape[1] == 54:
-        print("INFO: Detected 54 features (old format). Adding zero motion features for backward compatibility...")
-        # Add dummy motion features (all zeros) for backward compatibility
-        motion_features = np.zeros((X.shape[0], 4))
-        X = np.hstack([X, motion_features])
+        print("INFO: Detected 54 pose features. Computing 4 motion features from frame order...")
+        X = add_motion_features(X, recording_ids(y))
         print(f"Dataset expanded to: {X.shape[1]} features")
     elif X.shape[1] != 58:
         print(f"WARNING: Expected 58 or 54 features but found {X.shape[1]}")
@@ -84,8 +84,9 @@ def evaluate_and_dump(model, encoder, X_test, y_test, output_model):
     y_pred = model.predict(X_test)
     acc = accuracy_score(y_test, y_pred)
 
-    print(f"Train samples: {X_test.shape[0]}, Test samples: {X_test.shape[0]}")
+    print(f"Test samples: {X_test.shape[0]}")
     print(f"Accuracy: {acc:.4f}")
+    print("NOTE: random frame split, so this is optimistic. Use retrain_with_motion.py for held-out accuracy.")
     print("Classification report:\n", classification_report(y_test, y_pred, target_names=encoder.classes_))
     print("Confusion matrix:\n", confusion_matrix(y_test, y_pred))
 

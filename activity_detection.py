@@ -13,6 +13,8 @@ from mediapipe.tasks.python.vision import RunningMode, PoseLandmarker, PoseLandm
 from mediapipe.tasks.python.core.base_options import BaseOptions
 from mediapipe.tasks.python.vision.core.image import Image, ImageFormat
 
+from motion_features import MotionTracker, motion_feature_values
+
 # Pose model paths
 TASK_MODEL_DIR = "models"
 TASK_MODEL_NAME = "pose_landmarker_lite.task"
@@ -46,58 +48,6 @@ KEYPOINT_INDICES = {
     'left_ankle': 27, 'right_ankle': 28
 }
 KEYPOINT_NAMES = list(KEYPOINT_INDICES.keys())
-
-class MotionTracker:
-    """Track motion/velocity across frames to distinguish standing from walking"""
-    def __init__(self, buffer_size=5):
-        self.buffer_size = buffer_size
-        self.hip_positions = []  # Store last N hip positions
-        
-    def add_position(self, hip_x, hip_y):
-        """Add current hip position to tracking"""
-        self.hip_positions.append((hip_x, hip_y))
-        # Keep only last buffer_size positions
-        if len(self.hip_positions) > self.buffer_size:
-            self.hip_positions.pop(0)
-    
-    def get_velocity(self):
-        """Calculate velocity (distance moved per frame)"""
-        if len(self.hip_positions) < 2:
-            return 0.0
-        
-        # Calculate average distance between consecutive frames
-        distances = []
-        for i in range(len(self.hip_positions) - 1):
-            p1 = self.hip_positions[i]
-            p2 = self.hip_positions[i + 1]
-            dist = calculate_distance(p1, p2)
-            distances.append(dist)
-        
-        return np.mean(distances) if distances else 0.0
-    
-    def get_total_movement(self):
-        """Calculate total distance moved"""
-        if len(self.hip_positions) < 2:
-            return 0.0
-        return calculate_distance(self.hip_positions[0], self.hip_positions[-1])
-    
-    def get_movement_variance(self):
-        """Calculate how consistent the movement is (walking vs jittering)"""
-        if len(self.hip_positions) < 3:
-            return 0.0
-        
-        distances = []
-        for i in range(len(self.hip_positions) - 1):
-            p1 = self.hip_positions[i]
-            p2 = self.hip_positions[i + 1]
-            dist = calculate_distance(p1, p2)
-            distances.append(dist)
-        
-        if not distances:
-            return 0.0
-        mean_dist = np.mean(distances)
-        variance = np.var(distances)
-        return variance / (mean_dist + 0.001)  # Normalized variance
 
 def calculate_distance(p1, p2):
     """Calculate Euclidean distance between two points"""
@@ -204,12 +154,7 @@ def extract_features_from_landmarks(landmarks, velocity=0.0, movement_var=0.0):
         
         # NEW: 4 MOTION FEATURES
         # These help distinguish standing (low velocity) from walking (high velocity)
-        features.extend([
-            velocity,              # Frame-to-frame movement speed
-            movement_var,          # Consistency of movement
-            velocity ** 2,         # Squared velocity (emphasize walking)
-            max(0, velocity - 0.02)  # Movement above resting threshold
-        ])
+        features.extend(motion_feature_values(velocity, movement_var))
         
         return features if len(features) == 58 else None
         
