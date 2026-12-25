@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Activity Recognition</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header>
+    <h1>Activity Recognition</h1>
+    <span id="mode" class="tag" hidden></span>
+    <span id="fps" class="muted"></span>
+  </header>
+
+  <main>
+    <div class="column">
+    <section class="stage" aria-label="Live view">
+      <div class="video">
+        <img id="video" src="/stream.mjpg" alt="Live view with the detected skeleton">
+        <div id="banner" class="banner" hidden></div>
+      </div>
+      <div class="now">
+        <p class="muted">Current activity</p>
+        <p id="activity" class="hero" aria-live="polite">Starting</p>
+        <p id="detail" class="muted"></p>
+      </div>
+    </section>
+
+    <section class="card" id="timeline-card">
+      <h2>Last 60 seconds</h2>
+      <div id="timeline" role="img" aria-label="Activity over the last 60 seconds"></div>
+      <div class="axis muted"><span>60 s ago</span><span>30 s</span><span>now</span></div>
+      <details>
+        <summary>Show as table</summary>
+        <table><thead><tr><th>Activity</th><th class="num">Started</th><th class="num">Lasted</th></tr></thead>
+          <tbody id="log"></tbody></table>
+      </details>
+      <div id="tooltip" hidden></div>
+    </section>
+
+    </div>
+    <div class="column">
+    <section class="card" id="confidence-card">
+      <h2>Confidence</h2>
+      <div id="bars"></div>
+    </section>
+
+    <section class="card" id="record-card">
+      <h2>Record training data</h2>
+      <p class="muted" id="record-help">Stand back so your whole body is in view. Only body keypoints are saved, never video.</p>
+      <form id="record">
+        <label>Person <input name="person" required maxlength="30" autocomplete="off" placeholder="e.g. sam"></label>
+        <label>Activity <input name="activity" required maxlength="30" autocomplete="off" list="activities" placeholder="e.g. walking"></label>
+        <datalist id="activities"></datalist>
+        <label>Seconds <input name="seconds" type="number" min="5" max="300" value="30" required></label>
+        <button id="start">Start recording</button>
+        <button id="cancel" type="button" class="quiet" hidden>Cancel</button>
+      </form>
+      <p id="record-status" role="status"></p>
+    </section>
+
+    <section class="card" id="data-card">
+      <h2>Recordings</h2>
+      <div class="scroll"><table>
+        <thead><tr><th>Activity</th><th class="num">Recordings</th><th class="num">People</th><th class="num">Minutes</th><th class="num">Held-out recall</th></tr></thead>
+        <tbody id="data"></tbody>
+      </table></div>
+      <p class="muted" id="model"></p>
+    </section>
+    </div>
+  </main>
+</body>
+</html>

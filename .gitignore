@@ -1,4 +1,9 @@
 __pycache__/
 *.pyc
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
 venv/
 .venv/
+# Recordings carry names and body movement. Remove this line to share them.
+data/sessions/
